@@ -102,7 +102,7 @@ If no such bijection can be found, then the graphs are considered non-isomorphic
 
 The implementation of this package is inspired by the Ruby [RDF::Isomorphic](https://github.com/ruby-rdf/rdf-Isomorphic) gem.
 
-The algorithm has been adapted to work this nested quads by [Ruben Taelman](http://rubensworks.net/).
+The algorithm has been adapted to work with nested quads by [Ruben Taelman](http://rubensworks.net/).
 
 ## License
 This software is written by [Ruben Taelman](http://rubensworks.net/).
