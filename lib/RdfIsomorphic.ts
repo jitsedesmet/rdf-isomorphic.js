@@ -49,24 +49,18 @@ export function getBijection<Q extends RDF.BaseQuad = RDF.Quad>(graphA: Q[], gra
 
 export function getBijectionInner<Q extends RDF.BaseQuad = RDF.Quad>(
   blankQuadsA: Q[], blankQuadsB: Q[], blankNodesA: RDF.BlankNode[], blankNodesB: RDF.BlankNode[],
-  groundedHashesA?: ITermHash, groundedHashesB?: ITermHash): IBijection {
-  if (!groundedHashesA) {
-    groundedHashesA = {};
-  }
-  if (!groundedHashesB) {
-    groundedHashesB = {};
-  }
-
+  groundedHashesA: TermHashes = new Map(), groundedHashesB: TermHashes = new Map()): IBijection {
   // Hash every term based on the signature of the quads if appears in.
   const [hashesA, ungroundedHashesA] = hashTerms(blankQuadsA, blankNodesA, groundedHashesA);
   const [hashesB, ungroundedHashesB] = hashTerms(blankQuadsB, blankNodesB, groundedHashesB);
 
   // Break quickly if a graph contains a grounded node that is not contained in the other graph.
-  if (Object.keys(hashesA).length !== Object.keys(hashesB).length) {
+  if (hashesA.size !== hashesB.size) {
     return null;
   }
-  for (const hashKeyA in hashesA) {
-    if (!hasValue(hashesB, hashesA[hashKeyA])) {
+  const groundedHashValuesB = new Set(hashesB.values());
+  for (const hashA of hashesA.values()) {
+    if (!groundedHashValuesB.has(hashA)) {
       return null;
     }
   }
@@ -77,11 +71,11 @@ export function getBijectionInner<Q extends RDF.BaseQuad = RDF.Quad>(
   let bijection: IBijection = {};
   for (const blankNodeA of blankNodesA) {
     const blankNodeAString: string = termToString(blankNodeA);
-    const blankNodeAHash: number = ungroundedHashesA[blankNodeAString];
-    for (const blankNodeBString in ungroundedHashesB) {
-      if (ungroundedHashesB[blankNodeBString] === blankNodeAHash) {
+    const blankNodeAHash = ungroundedHashesA.get(blankNodeAString);
+    for (const [ blankNodeBString, blankNodeBHash ] of ungroundedHashesB) {
+      if (blankNodeBHash === blankNodeAHash) {
         bijection[blankNodeAString] = blankNodeBString;
-        delete ungroundedHashesB[blankNodeBString];
+        ungroundedHashesB.delete(blankNodeBString);
         break;
       }
     }
@@ -90,7 +84,7 @@ export function getBijectionInner<Q extends RDF.BaseQuad = RDF.Quad>(
   // Check if all nodes from graph A and B are present in the bijection,
   // if not, speculatively mark pairs with matching ungrounded hashes as bijected, and recurse.
   if (!arraysEqual(Object.keys(bijection).sort(), blankNodesA.map(termToString).sort())
-    || !arraysEqual(hashValues(bijection).sort(), blankNodesB.map(termToString).sort())) {
+    || !arraysEqual(Object.values(bijection).sort(), blankNodesB.map(termToString).sort())) {
     // I have not yet been able to find any pathological cases where this code is reached.
     // This may be removable, but let's wait until someone proves that.
     bijection = null;
@@ -98,15 +92,15 @@ export function getBijectionInner<Q extends RDF.BaseQuad = RDF.Quad>(
     for (const blankNodeA of blankNodesA) {
       // Only replace ungrounded node hashes
       const blankNodeAString: string = termToString(blankNodeA);
-      if (!hashesA[blankNodeAString]) {
+      if (!hashesA.has(blankNodeAString)) {
         for (const blankNodeB of blankNodesB) {
           // Only replace ungrounded node hashes
           const blankNodeBString: string = termToString(blankNodeB);
-          if (!hashesB[blankNodeBString]) {
-            if (ungroundedHashesA[blankNodeAString] === ungroundedHashesB[blankNodeBString]) {
+          if (!hashesB.has(blankNodeBString)) {
+            if (ungroundedHashesA.get(blankNodeAString) === ungroundedHashesB.get(blankNodeBString)) {
               const hash: number = hashNumber(blankNodeAString);
               bijection = getBijectionInner(blankQuadsA, blankQuadsB, blankNodesA, blankNodesB,
-                { ...hashesA, [blankNodeAString]: hash }, { ...hashesB, [blankNodeBString]: hash });
+                new Map(hashesA).set(blankNodeAString, hash), new Map(hashesB).set(blankNodeBString, hash));
             }
           }
         }
@@ -129,34 +123,6 @@ function arraysEqual(array1: any[], array2: any[]) {
   }
 
   return true;
-}
-
-/**
- * Get all values from the given hash
- * @param hash A hash.
- * @return {any[]} The array of values.
- */
-export function hashValues(hash: any) {
-  const arr: any[] = [];
-  for (const e in hash) {
-    arr.push(hash[e]);
-  }
-  return arr;
-}
-
-/**
- * Check if the given hash contains the given value.
- * @param hash A hash.
- * @param {string} value A value.
- * @return {boolean} If it contains the value.
- */
-export function hasValue(hash: any, value: any) {
-  for (const hashValue in hash) {
-    if (hash[hashValue] === value) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -230,49 +196,48 @@ export function getGraphBlankNodes<Q extends RDF.BaseQuad = RDF.Quad>(graph: Q[]
  *
  * @param {Quad[]} quads A set of quads.
  * @param {Term[]} terms Blank node terms.
- * @param {ITermHash} groundedHashes Grounded term hashes that are used to create more specific signatures
+ * @param {TermHashes} groundedHashes Grounded term hashes that are used to create more specific signatures
  *                                   of other terms, because they are based on non-blank nodes and grounded blank nodes.
- * @return {[ITermHash]} A tuple of grounded and ungrounded hashes.
+ * @return {[TermHashes]} A tuple of grounded and ungrounded hashes.
  */
-export function hashTerms<Q extends RDF.BaseQuad = RDF.Quad>(quads: Q[], terms: RDF.Term[], groundedHashes: ITermHash):
-  [ITermHash, ITermHash] {
-  const hashes: ITermHash = {...groundedHashes};
-  const ungroundedHashes: ITermHash = {};
+export function hashTerms<Q extends RDF.BaseQuad = RDF.Quad>(quads: Q[], terms: RDF.Term[], groundedHashes: TermHashes):
+  [TermHashes, TermHashes] {
+  const hashes: TermHashes = new Map(groundedHashes);
+  const ungroundedHashes: TermHashes = new Map();
   let hashNeeded: boolean = true;
 
   // Iteratively mark nodes as grounded.
   // If a node is marked as grounded, then the next iteration can lead to new grounded states
   while (hashNeeded) {
-    const initialGroundedNodesCount: number = Object.keys(hashes).length;
+    const initialGroundedNodesCount: number = hashes.size;
     for (const term of terms) {
       const termString: string = termToString(term);
-      if (!hashes[termString]) {
+      if (!hashes.has(termString)) {
         const [grounded, hash] = hashTerm(term, quads, hashes);
         if (grounded) {
-          hashes[termString] = hash;
+          hashes.set(termString, hash);
         }
-        ungroundedHashes[termString] = hash;
+        ungroundedHashes.set(termString, hash);
       }
     }
 
     // All terms that have a unique hash at this point can be marked as grounded
     const uniques: Map<number, string | boolean> = new Map();
-    for (const termKey in ungroundedHashes) {
-      const hash = ungroundedHashes[termKey];
+    for (const [ termKey, hash ] of ungroundedHashes) {
       if (uniques.get(hash) === undefined) {
         uniques.set(hash, termKey);
       } else {
         uniques.set(hash, false);
       }
     }
-    for (const [ hash, value ] of uniques.entries()) {
+    for (const [ hash, value ] of uniques) {
       if (value) {
-        hashes[<string> value] = hash;
+        hashes.set(<string> value, hash);
       }
     }
 
     // Check if the loop needs to terminate
-    hashNeeded = initialGroundedNodesCount !== Object.keys(hashes).length;
+    hashNeeded = initialGroundedNodesCount !== hashes.size;
   }
 
   return [ hashes, ungroundedHashes ];
@@ -290,10 +255,10 @@ export function hashTerms<Q extends RDF.BaseQuad = RDF.Quad>(quads: Q[], terms: 
  *
  * @param {Term} term The term to get the hash around.
  * @param {Quad[]} quads The quads to include in the hashing.
- * @param {ITermHash} hashes A grounded term hash object.
+ * @param {TermHashes} hashes A grounded term hash object.
  * @return {[boolean , number]} A tuple indicating if the given term is grounded in all the given quads, and the hash.
  */
-export function hashTerm<Q extends RDF.BaseQuad = RDF.Quad>(term: RDF.Term, quads: Q[], hashes: ITermHash):
+export function hashTerm<Q extends RDF.BaseQuad = RDF.Quad>(term: RDF.Term, quads: Q[], hashes: TermHashes):
   [boolean, number] {
   const quadSignatures = [];
   let grounded: boolean = true;
@@ -324,26 +289,26 @@ export function hashNumber(data: string): number {
 /**
  * Convert the given quad to a string signature so that it can be used in the hash structure.
  * @param {Quad} quad A quad.
- * @param {ITermHash} hashes A grounded term hash object.
+ * @param {TermHashes} hashes A grounded term hash object.
  * @param {Term} term A target term to compare with.
  * @return {string} A string signature.
  */
-export function quadToSignature<Q extends RDF.BaseQuad = RDF.Quad>(quad: Q, hashes: ITermHash, term: RDF.Term) {
+export function quadToSignature<Q extends RDF.BaseQuad = RDF.Quad>(quad: Q, hashes: TermHashes, term: RDF.Term) {
   return getTerms(quad).map((quadTerm: RDF.Term) => termToSignature(quadTerm, hashes, term)).join('|');
 }
 
 /**
  * Convert the given term to a string signature so that it can be used in the hash structure.
  * @param {Term} term A term.
- * @param {ITermHash} hashes A grounded term hash object.
+ * @param {TermHashes} hashes A grounded term hash object.
  * @param {Term} target A target term to compare with.
  * @return {string} A string signature.
  */
-export function termToSignature(term: RDF.Term, hashes: ITermHash, target: RDF.Term): string {
+export function termToSignature(term: RDF.Term, hashes: TermHashes, target: RDF.Term): string {
   if (term.equals(target)) {
     return '@self';
   } else if (term.termType === 'BlankNode') {
-    return hashes[termToString(term)]?.toString() || '@blank';
+    return hashes.get(termToString(term))?.toString() ?? '@blank';
   } else if (term.termType === 'Quad') {
     return `<${quadToSignature(term, hashes, target)}>`;
   } else {
@@ -358,19 +323,20 @@ export function termToSignature(term: RDF.Term, hashes: ITermHash, target: RDF.T
  * or if it included in the given hash of grounded nodes.
  *
  * @param {Term} term A term.
- * @param {ITermHash} hashes A grounded term hash object.
+ * @param {TermHashes} hashes A grounded term hash object.
  * @return {boolean} If the given term is grounded.
  */
-export function isTermGrounded(term: RDF.Term, hashes: ITermHash): boolean {
+export function isTermGrounded(term: RDF.Term, hashes: TermHashes): boolean {
   return (
     term.termType !== 'BlankNode'
     && !(term.termType === 'Quad' && getTermsNested(term).some(subTerm => !isTermGrounded(subTerm, hashes)))
-  ) || !!hashes[termToString(term)];
+  ) || hashes.has(termToString(term));
 }
 
-export interface ITermHash {
-  [term: string]: number;
-}
+/**
+ * Hashes of terms, keyed by their string representation.
+ */
+export type TermHashes = Map<string, number>;
 
 export interface IBijection {
   [nodeA: string]: string;
