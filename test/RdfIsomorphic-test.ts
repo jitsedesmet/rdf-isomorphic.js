@@ -1131,6 +1131,11 @@ describe('termToSignature', () => {
       .toEqual('123');
   });
 
+  it('should be the hash for non-equal blank terms that are hashed yet with hash 0', () => {
+    return expect(termToSignature(DF.blankNode('abc'), new Map([[ '_:abc', 0 ]]), DF.blankNode('def')))
+      .toEqual('0');
+  });
+
   it('should be @self for equal quads', () => {
     return expect(termToSignature(DF.quad(
       DF.namedNode('s'),
